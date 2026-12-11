@@ -56,6 +56,9 @@ typedef void *(*fun0)(void);
 typedef void *(*fun1)(void *);
 typedef void *(*fun2)(void *, void *);
 typedef void *(*fun3)(void *, void *, void *);
+typedef void *(*fun4)(void *, void *, void *, void *);
+typedef void *(*fun5)(void *, void *, void *, void *, void *);
+typedef void *(*fun6)(void *, void *, void *, void *, void *, void *);
 typedef void *(*fun7)(void *, void *, void *, void *, void *, void *, void *);
 typedef void *(*fun8)(void *, void *, void *, void *, void *, void *, void *, void *);
 typedef void *(*fun9)(void *, void *, void *, void *, void *, void *, void *, void *, void *);
@@ -67,8 +70,8 @@ void *rukaml_apply0(fun0 f);
 
 // NOTE: Below we pass first 6 arguments as zeros, because they go to the registers.
 // Others will go on stack
-void *rukaml_apply1(fun7 foo, void *arg1);
-void *rukaml_apply2(fun8 f, void *arg1, void *arg2);
+void *rukaml_apply1(fun1 foo, void *arg1);
+void *rukaml_apply2(fun2 f, void *arg1, void *arg2);
 
 void *rukaml_alloc_pair(void *l, void *r);
 

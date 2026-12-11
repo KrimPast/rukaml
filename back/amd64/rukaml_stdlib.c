@@ -431,33 +431,33 @@ void *rukaml_apply0(fun0 f) {
 
 // NOTE: Below we pass first 6 arguments as zeros, because they go to the
 // registers. Others will go on stack
-void *rukaml_apply1(fun7 foo, void *arg1) {
+void *rukaml_apply1(fun1 foo, void *arg1) {
 #ifdef DEBUG
   printf("%s f = %" PRIx64 ", arg = %" PRIx64 "\n", __func__, foo, arg1);
 #endif
-  return foo(0, 0, 0, 0, 0, 0, arg1);
+  return foo(arg1);
 }
 
-void *rukaml_apply2(fun8 f, void *arg1, void *arg2) {
+void *rukaml_apply2(fun2 f, void *arg1, void *arg2) {
 #ifdef DEBUG
   printf("call %s with code ptr = %" PRIx64 "\n", __func__, (uint64_t)f);
 #endif
-  return f(0, 0, 0, 0, 0, 0, arg1, arg2);
+  return f(arg1, arg2);
 }
 
-void *rukaml_apply3(fun9 f, void *arg1, void *arg2, void *arg3) {
-  return f(0, 0, 0, 0, 0, 0, arg1, arg2, arg3);
+void *rukaml_apply3(fun3 f, void *arg1, void *arg2, void *arg3) {
+  return f(arg1, arg2, arg3);
 }
-void *rukaml_apply4(fun10 f, void *arg1, void *arg2, void *arg3, void *arg4) {
-  return f(0, 0, 0, 0, 0, 0, arg1, arg2, arg3, arg4);
+void *rukaml_apply4(fun4 f, void *arg1, void *arg2, void *arg3, void *arg4) {
+  return f(arg1, arg2, arg3, arg4);
 }
-void *rukaml_apply5(fun11 f, void *arg1, void *arg2, void *arg3, void *arg4,
+void *rukaml_apply5(fun5 f, void *arg1, void *arg2, void *arg3, void *arg4,
                     void *arg5) {
-  return f(0, 0, 0, 0, 0, 0, arg1, arg2, arg3, arg4, arg5);
+  return f(arg1, arg2, arg3, arg4, arg5);
 }
-void *rukaml_apply6(fun12 f, void *arg1, void *arg2, void *arg3, void *arg4,
+void *rukaml_apply6(fun6 f, void *arg1, void *arg2, void *arg3, void *arg4,
                     void *arg5, void *arg6) {
-  return f(0, 0, 0, 0, 0, 0, arg1, arg2, arg3, arg4, arg5, arg6);
+  return f(arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 typedef struct {

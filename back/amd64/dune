@@ -1,6 +1,6 @@
 (library
  (name amd64_impl)
- (modules amd64_impl)
+ (modules amd64_impl amd64_Machine)
  (wrapped false)
  (libraries cconv compile_lib)
  (instrumentation

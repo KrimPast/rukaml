@@ -185,7 +185,6 @@ module Addr_of_local = struct
   let args : (Ident.t, Machine.reg) Hashtbl.t = Hashtbl.create 32
   let last_pos = ref 0
   let get_locals_count () = !last_pos
-  let current : Ident.t option ref = ref None
 
   let clear () =
     Hashtbl.clear store;
@@ -1686,9 +1685,7 @@ let codegen ?(wrap_main_into_start = true) anf file =
              | _ -> failwith "not implemented")
           pats;
         log "\nGenerating function %a" Ident.pp name;
-        Addr_of_local.current := Some name;
         generate_body is_toplevel body;
-        Addr_of_local.current := None;
         Addr_of_local.remove_args names;
         print_epilogue ppf name.hum_name;
         Machine.flush_queue ppf
