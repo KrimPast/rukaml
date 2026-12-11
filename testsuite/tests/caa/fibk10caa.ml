@@ -6,5 +6,5 @@ test
   (run
     (stdout
       "rukaml_print_int 89"
-      "Total closure allocations: 355"))
+      "Total closure allocations: 795"))
 *)

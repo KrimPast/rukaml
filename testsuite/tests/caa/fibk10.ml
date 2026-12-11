@@ -5,7 +5,7 @@ test
   (run
     (stdout
       "rukaml_print_int 89"
-      "Total closure allocations: 709"))
+      "Total closure allocations: 1502"))
 *)
 
 let rec fibk n =

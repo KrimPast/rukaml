@@ -31,7 +31,6 @@ static uint64_t log_level = 0;
   printf(__VA_ARGS__)
 
 #if __amd64__
-typedef int64_t *value;
 typedef int64_t rukaml_int_t;
 typedef uint64_t rukaml_uint_t;
 #define Int_val(n) ((int64_t)n)
@@ -42,13 +41,41 @@ const size_t rukaml_word_size = 8;
 #define HEADER(size, tag) ((uint64_t)((size << 10u) + (tag % 256u)))
 #define SIZE(ptr) (*((uint64_t *)ptr - 1) >> 10)
 #define TAG(ptr) (*((uint64_t *)ptr - 1) & 0xFF)
-#define FIELD(ptr, n) ((uint64_t *)ptr + n)
 
+#define Val_int(n) ((value)n) // todo: add other values from rv64 backend
+
+#define Set_field(dest, idx, newval) *((value *)dest + idx) = newval
+#define Field(dest, idx) *((value *)dest + idx)
+
+#define Clo_code(ans) (Field(ans, 0))
+#define Clo_arity(ans) (Field(ans, 1))
+#define Clo_received(ans) (Field(ans, 2))
+#define Clo_arg(ans, i) (Field(ans, 3 + i))
+
+#define Set_clo_code(ans, code) (ans[0] = code)
+#define Set_clo_arity(ans, v) Set_field(ans, 1, v)
+#define Set_clo_received(ans, v) Set_field(ans, 2, v)
+#define Set_clo_arg(ans, i, v) Set_field(ans, 3 + i, v)
 #endif
 
-#define DECLARE_FAKE_ARGS int a0, int a1, int a2, int a3, int a4, int a5
-#define FAKE_ARGS 0, 1, 2, 3, 4, 5
-#define value uint64_t *
+#define ARGS_IN_REGISTERS 5
+
+// These two macroses are needed if we have va_arg function, but we are passed arguments via real Calling Convention
+#define INIT_EXTRA_ARGS(start_value) void** extra_args; size_t argc_counter = start_value  
+#define VA_ARG(var, va_list, type) \
+  if (argc_counter == ARGS_IN_REGISTERS) \
+    extra_args = va_arg(va_list, void **); \
+  type var = (argc_counter < ARGS_IN_REGISTERS) \
+    ? va_arg(va_list, type) \
+    : (type)(uintptr_t)extra_args[argc_counter - ARGS_IN_REGISTERS]; \
+  argc_counter++
+
+// For convenient addressing of arguments
+#define CC_GET(reg_args, regs_amount, extra_args, i) \
+((i < regs_amount) ? (reg_args[i]) : (extra_args[i - regs_amount]))
+
+#define CC3_GET(reg_args, extra_args, i) CC_GET(reg_args, 3, extra_args, i)
+
 
 // normal 00, gray 01, black 11
 #define MAKE_WHITE(ptr) (*ptr = (*ptr & ~(0b11 << 8)))
@@ -62,6 +89,8 @@ const uint8_t Tuple_tag = 0;
 const uint8_t Array_tag = 1;
 const uint8_t Forward_tag = 250;
 const uint8_t String_tag = 252;
+const uint8_t Closure_tag = 247;
+const uint8_t Extra_args_tag = 243;
 
 void __mk_err_fatal(const char *file, int line, const char *msg) {
   fprintf(stderr, "[fatal] file=%s line=%d msg=\"%s\"\n", file, line, msg);
@@ -343,8 +372,7 @@ void rukaml_print_int(int64_t x) {
   fflush(stdout);
 }
 
-void rukaml_print_int_kaml(int a0, int a1, int a2, int a3, int a4, int a5,
-                           int64_t x) {
+void rukaml_print_int_kaml(int64_t x) {
   rukaml_print_int(x);
 }
 
@@ -363,8 +391,7 @@ void **rukaml_array_stdin(void) {
   return arr;
 }
 
-void **rukaml_array_read_in(int a0, int a1, int a2, int a3, int a4, int a5,
-                            void **str) {
+void **rukaml_array_read_in(void **str) {
   int len = 0;
   while (str[len++] != 0)
     ;
@@ -393,9 +420,8 @@ void **rukaml_array_read_in(int a0, int a1, int a2, int a3, int a4, int a5,
   return arr;
 }
 
-void rukaml_array_set(int a0, int a1, int a2, int a3, int a4, int a5,
-                      void **arr, uint64_t n, void *a) {
-  assert(is_backup_bank(arr) || is_old_bank(arr));
+void rukaml_array_set(void **arr, uint64_t n, void *a) {
+  assert(is_backup_bank((value)arr) || is_old_bank(((value)arr)));
 
   assert(TAG(arr) == Array_tag);
   if (n >= SIZE(arr)) {
@@ -424,41 +450,6 @@ value rukaml_alloc_string(value len) {
   return block;
 }
 
-void *rukaml_apply0(fun0 f) {
-  // TODO: I'm not sure that zero-argument call is needed
-  return f();
-}
-
-// NOTE: Below we pass first 6 arguments as zeros, because they go to the
-// registers. Others will go on stack
-void *rukaml_apply1(fun1 foo, void *arg1) {
-#ifdef DEBUG
-  printf("%s f = %" PRIx64 ", arg = %" PRIx64 "\n", __func__, foo, arg1);
-#endif
-  return foo(arg1);
-}
-
-void *rukaml_apply2(fun2 f, void *arg1, void *arg2) {
-#ifdef DEBUG
-  printf("call %s with code ptr = %" PRIx64 "\n", __func__, (uint64_t)f);
-#endif
-  return f(arg1, arg2);
-}
-
-void *rukaml_apply3(fun3 f, void *arg1, void *arg2, void *arg3) {
-  return f(arg1, arg2, arg3);
-}
-void *rukaml_apply4(fun4 f, void *arg1, void *arg2, void *arg3, void *arg4) {
-  return f(arg1, arg2, arg3, arg4);
-}
-void *rukaml_apply5(fun5 f, void *arg1, void *arg2, void *arg3, void *arg4,
-                    void *arg5) {
-  return f(arg1, arg2, arg3, arg4, arg5);
-}
-void *rukaml_apply6(fun6 f, void *arg1, void *arg2, void *arg3, void *arg4,
-                    void *arg5, void *arg6) {
-  return f(arg1, arg2, arg3, arg4, arg5, arg6);
-}
 
 typedef struct {
   void *code;
@@ -467,14 +458,17 @@ typedef struct {
   void *args[0];
 } rukaml_closure;
 
-rukaml_closure *copy_closure(rukaml_closure *src) {
-  size_t size = sizeof(rukaml_closure) + sizeof(void *) * src->argsc;
-  rukaml_closure *dst = (rukaml_closure *)malloc(size);
-#ifdef DEBUG
-  printf("%s    %p    ~~>     %p\n", __func__, src, dst);
-  fflush(stdout);
-#endif
-  return memcpy(dst, src, size);
+value copy_closure(value src) {
+  assert(IS_BLOCK(src));
+  value dst = rukaml_alloc_closure(Clo_code(src), Int_val(Clo_arity(src)));
+  assert(TAG(dst) == Closure_tag);
+  assert(Clo_arity(dst) == Clo_arity(src));
+  Set_clo_received(dst, Clo_received(src));
+  assert(Clo_received(dst) == Clo_received(src));
+  for (size_t i = 0; i < Int_val(Clo_received(src)); i++) {
+    Set_clo_arg(dst, i, Clo_arg(src, i));
+  }
+  return dst;
 }
 
 void *rukaml_alloc_block(uint64_t size, uint64_t tag) {
@@ -494,7 +488,7 @@ void *rukaml_alloc_block(uint64_t size, uint64_t tag) {
   return rez + 1;
 }
 
-uint64_t rukaml_block_tag(int, int, int, int, int, int, void **obj) {
+uint64_t rukaml_block_tag(void **obj) {
   // constant adt variants are lowered to int (TODO: adjust for tagged ones)
   if (IS_IMM(obj)) {
     return (uint64_t)(obj);
@@ -503,142 +497,144 @@ uint64_t rukaml_block_tag(int, int, int, int, int, int, void **obj) {
   return TAG(obj);
 }
 
-uint64_t rukaml_block_size(int, int, int, int, int, int, void **obj) {
+uint64_t rukaml_block_size(void **obj) {
   return SIZE(obj);
 }
 
-void *rukaml_block_nth(int, int, int, int, int, int, void **obj, uint64_t n) {
+void *rukaml_block_nth(void **obj, uint64_t n) {
   return obj[n];
 }
 
 void *rukaml_field(void **obj, uint64_t n) { return obj[n]; }
 
 void *rukaml_alloc_closure(void *func, int32_t argsc) {
-  rukaml_closure *ans =
-      (rukaml_closure *)malloc(sizeof(rukaml_closure) + sizeof(void *) * argsc);
-  //  { .code = func, .argsc = argsc }
-  ans->code = func;
-  // ans->code = &myadd;
+  assert(func != NULL);
+  assert(argsc > 0);
+
+  size_t size = 3 + argsc;
+  value *ans = (value *)rukaml_alloc_block(size, Closure_tag);
+  assert(TAG(ans) == Closure_tag);
+  assert(SIZE(ans) == size);
   allocated_closures += 1;
-#ifdef DEBUG
-  printf("store code ptr = %" PRIx64 "\n", (uint64_t)(ans->code));
+
+  Set_clo_code(ans, func);
+  Set_clo_arity(ans, Val_int((rukaml_int_t)argsc));
+  Set_clo_received(ans, Val_int(0));
+#if RUKAML_DEBUG == 1
+  // printf("\nstore code ptr = 0x%" PRIxPTR "\n", (Clo_code(ans)));
 #endif
-  ans->argsc = argsc;
-  ans->args_received = 0;
-  memset(ans->args, 0, argsc * sizeof(void *));
-#ifdef DEBUG
-  printf("%s argc = %u,   %" PRIx64 "\n\n", __func__, argsc, (uint64_t)ans);
+  memset(ans + 3, 0, argsc * sizeof(void *));
+#if RUKAML_DEBUG == 1
+  printf("%s argc = %" PRIdVAL ", ans = 0x%" PRIxPTR "\n\n", __func__,
+         (int)Clo_arity(ans), (uintptr_t)ans);
   fflush(stdout);
 #endif
+  assert(Clo_arity(ans) == Val_int((rukaml_int_t)argsc));
+  assert(Clo_received(ans) == Val_int(0));
   return ans;
 }
+void* rukaml_applyN(value f, int64_t argc, value arg1, value arg2, value arg3, value *in_extra_args) {
+  // if (!IS_ON_HEAP(f)) {
+  //   printf("%s, 0x%" PRIxVAL "\n", __func__,  (uintptr_t)f);
+  //   printf("main bank:     0x%" PRIxPTR "...0x%" PRIxPTR "\n", GC.main_bank,
+  //          GC.main_bank_fin);
+  //   mk_err_fatal("closure is not on heap");
+  //   assert(IS_ON_HEAP(f));
+  // }
 
-void *rukaml_applyN(void *f, int64_t argc, ...) {
+  // assert(TAG(f) == Closure_tag);
+#if (RUKAML_DEBUG == 1)
+  rukaml_trace_val(f, 2);
+  log("%s argc = %" PRIx32 ", clo_val = 0x%" PRIxVAL "\n\n", __func__, argc,  (uintptr_t)f);
+  fflush(stdout);
 
-#ifdef DEBUG
-  write(STDERR_FILENO, "HERE\n", 5);
-  printf("%s argc = %lu, closure = %" PRIx64 "\n\n", __func__, argc,
-         (uint64_t)f);
-  printf("\tsaved code ptr = %" PRIx64 "\n",
-         (uint64_t)(((rukaml_closure *)f)->code));
-#endif
-  va_list argp;
-  va_start(argp, argc);
-  rukaml_closure *f_closure = copy_closure((rukaml_closure *)f);
-  // rukaml_closure *f_closure = f;
-#ifdef DEBUG
-  printf("\nf->arg_received = %lu, f->argc = %lu\n", f_closure->args_received,
-         f_closure->argsc);
+  log("%s Clo_code = 0x%" PRIxVAL "\n", __func__, (uintptr_t)(Clo_code(f)));
+  log("%s Clo_arity = %" PRIdVAL ", Clo_received = %" PRIdVAL "\n\n", __func__,
+      Int_val(Clo_arity(f)), Int_val(Clo_received(f)));
+
+  for (size_t i = 0; i < Int_val(Clo_received(f)); ++i) {
+    value arg = Clo_arg(f, i);
+    if (IS_ON_HEAP(arg)) {
+      rukaml_trace_val(arg, 7);
+    } else
+      log("    Arg %zu is not on heap: 0x%" PRIxVAL "\n", i,  (uintptr_t)arg);
+  }
   fflush(stdout);
 #endif
   // printf("f->arg_received = %u\n", f_closure->args_received);
   //  printf("%d\n", __LINE__);
-  assert(f_closure->args_received + argc <= f_closure->argsc);
+  assert(Int_val(Clo_arity(f)) < 100);
+  assert(Clo_received(f) < Clo_arity(f));
+  value *in_regs = (value[]){arg1, arg2, arg3};
+  if (Int_val(Clo_received(f)) + argc == Int_val(Clo_arity(f))) {
+    // for full application we can omit copying closure
+    size_t i = 0;
+    fun6 callable = (fun6)(uintptr_t)(Clo_code(f));
+    size_t received = Int_val(Clo_received(f));
+    size_t arity = Int_val(Clo_arity(f));
 
-  for (size_t i = 0; i < argc; i++) {
-    // printf("%d\n", __LINE__);
-    void *arg1 = va_arg(argp, void *);
-    // printf("arg[%lu] = %p, ", i, arg1);
-    fflush(stdout);
-    f_closure->args[f_closure->args_received++] = arg1;
-  }
-#ifdef DEBUG
-  printf("\nf->arg_received = %lu, f->argc = %lu\n", f_closure->args_received,
-         f_closure->argsc);
-  fflush(stdout);
-#endif
-  va_end(argp);
-  if (f_closure->argsc == f_closure->args_received) {
-    switch (f_closure->argsc) {
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-    case 0:
-      return rukaml_apply0(f_closure->code);
-      break;
-    case 1:
-      return rukaml_apply1(f_closure->code, f_closure->args[0]);
-      break;
-    case 2:
-      return rukaml_apply2(f_closure->code, f_closure->args[0],
-                           f_closure->args[1]);
-      break;
-    case 3:
-      return rukaml_apply3(f_closure->code, f_closure->args[0],
-                           f_closure->args[1], f_closure->args[2]);
-      break;
-    case 4:
-      return rukaml_apply4(f_closure->code, f_closure->args[0],
-                           f_closure->args[1], f_closure->args[2],
-                           f_closure->args[3]);
-      break;
-    case 5:
-      return rukaml_apply5(f_closure->code, f_closure->args[0],
-                           f_closure->args[1], f_closure->args[2],
-                           f_closure->args[3], f_closure->args[4]);
-      break;
-    case 6:
-      return rukaml_apply6(f_closure->code, f_closure->args[0],
-                           f_closure->args[1], f_closure->args[2],
-                           f_closure->args[3], f_closure->args[4],
-                           f_closure->args[5]);
-      break;
-      // case 7:
-      //   void** stack_args = alloca(f_closure->argsc * 8); //8 bytes per
-      //   argument (int64) for (int i=0; i<f_closure->argsc; ++i)
-      //     stack_args[i] = (void*)f_closure->args[i];
-      //   return ((fun0)f_closure->code)();
-#pragma GCC diagnostic pop
-    default:
-      void **stack_args =
-          alloca(f_closure->argsc * 8); // 8 bytes per argument (int64)
-      for (int i = 0; i < f_closure->argsc; ++i)
-        stack_args[i] = (void *)f_closure->args[i];
-      return ((fun0)f_closure->code)();
-      // printf("FUCK, f_closure->argsc = %lu\n", f_closure->argsc);
-      // printf("Application of too many arguments is not implemented!");
-      // assert(false);
+    value *args_temp_space = malloc(rukaml_word_size * arity);
+    // TODO: Add check if NULL
+
+    for (i = 0; i < received; i++){
+      args_temp_space[i] = Clo_arg(f, i);
     }
-  }
-  return f_closure;
-}
-bool rukaml_applyN_is_tailable(void *f, uint64_t stack_space){
-  rukaml_closure *f_closure = (rukaml_closure *)f;
-  size_t arity = f_closure->argsc;
-  size_t received = f_closure->args_received;
-  return (stack_space >= arity && received + 1 == arity);
-}
-void *rukaml_applyN_tail_prepare_args(void *f, void *arg, void** stack){
-  rukaml_closure *f_closure = (rukaml_closure *)f;
-  assert(f_closure->args_received + 1 == f_closure->argsc);
+    
+    for (i = 0; i < argc; i++){
+      args_temp_space[received + i] = CC3_GET(in_regs, in_extra_args, i);
+    }
 
-  size_t received = f_closure->args_received;
-  for (size_t i = 0; i < received; ++i) {
-    stack[i] = f_closure->args[i];
+    value out_regs[ARGS_IN_REGISTERS];
+    value *out_extra_args = NULL;
+
+    if (arity <= ARGS_IN_REGISTERS){
+      for (i = 0; i < arity; i++){
+        out_regs[i] = args_temp_space[i];
+      }
+    }
+    else{
+      for (i = 0; i < ARGS_IN_REGISTERS; i++){
+        out_regs[i] = args_temp_space[i];
+      }
+      size_t extra_amount = arity - ARGS_IN_REGISTERS;
+      out_extra_args = (value*)rukaml_alloc_extra_args(extra_amount);
+      for (i = 0; i < extra_amount; i++){
+        out_extra_args[i] = args_temp_space[ARGS_IN_REGISTERS + i];
+      }
+    }
+    free(args_temp_space);
+    return callable(out_regs[0], out_regs[1], out_regs[2], out_regs[3], out_regs[4], out_extra_args);
+  } else {
+    // There we have under application
+    value ans_closure = copy_closure(f);
+
+    for (size_t i = 0; i < argc; i++) {
+      value arg = CC3_GET(in_regs, in_extra_args, i);
+      size_t received = Int_val(Clo_received(ans_closure));
+      Set_clo_arg(ans_closure, received, arg);
+      received++;
+      Set_clo_received(ans_closure, Val_int(received));
+    }
+#ifdef DEBUG
+    printf("\nf->arg_received = %lu, f->argc = %lu\n",
+           ans_closure->args_received, ans_closure->argsc);
+    fflush(stdout);
+#endif
+
+    return ans_closure;
   }
-  stack[received] = arg;
-  f_closure->args_received = f_closure->argsc;
-  return f_closure->code;
+  __builtin_unreachable();
 }
+void* rukaml_apply1(value f, value arg) {
+  return rukaml_applyN(f, 1, arg, 0, 0, NULL);
+}
+void* rukaml_apply2(value f, value arg1, value arg2) {
+  return rukaml_applyN(f, 2, arg1, arg2, 0, NULL);
+}
+void* rukaml_apply3(value f, value arg1, value arg2, value arg3) {
+  return rukaml_applyN(f, 3, arg1, arg2, arg3, NULL);
+}
+
 uint64_t rukaml_string_len_imm(value str) {
   if (str == NULL) {
     mk_err_fatal("unexpected null ptr");
@@ -669,18 +665,15 @@ char rukaml_string_nth_imm(value str, uint64_t n) {
   return ((char *)str)[n];
 }
 
-char rukaml_string_nth(int r0, int r1, int r2, int r3, int r4, int r5,
-                       void **str, uint64_t n) {
-  return rukaml_string_nth_imm(str, n);
+char rukaml_string_nth(void **str, uint64_t n) {
+  return rukaml_string_nth_imm((value)str, n);
 }
 
-char rukaml_string_len(int r0, int r1, int r2, int r3, int r4, int r5,
-                       void **str) {
-  return rukaml_string_len_imm(str);
+char rukaml_string_len(void **str) {
+  return rukaml_string_len_imm((value)str);
 }
 
-uint64_t rukaml_list_length(int r0, int r1, int r2, int r3, int r4, int r5,
-                            void **ls) {
+uint64_t rukaml_list_length(void **ls) {
   for (uint64_t size = 0;; ++size) {
     if (ls == 0) // [] lowered to int. TODO: adjust for tagged ints
     {
@@ -695,9 +688,8 @@ uint64_t rukaml_list_length(int r0, int r1, int r2, int r3, int r4, int r5,
   }
 }
 
-void **rukaml_string_of_char_list(int r0, int r1, int r2, int r3, int r4,
-                                  int r5, void **chs) {
-  uint64_t chars_n = rukaml_list_length(0, 0, 0, 0, 0, 0, chs);
+void **rukaml_string_of_char_list(void **chs) {
+  uint64_t chars_n = rukaml_list_length(chs);
   uint64_t payload_words_n = (chars_n + 7) / 8;
   uint64_t *block =
       (uint64_t *)rukaml_alloc_block(payload_words_n + 1, String_tag);
@@ -714,8 +706,7 @@ void **rukaml_string_of_char_list(int r0, int r1, int r2, int r3, int r4,
   return (void **)block;
 }
 
-bool rukaml_string_equal(int r0, int r1, int r2, int r3, int r4, int r5,
-                         void **left, void **right) {
+bool rukaml_string_equal(void **left, void **right) {
   if (left == NULL) {
     mk_err_fatal("unexpected null");
   }
@@ -780,15 +771,15 @@ void *rukaml_open_impl(void **path, const char *mode) {
   return (void *)file;
 }
 
-void *rukaml_open_in(DECLARE_FAKE_ARGS, void **path) {
+void *rukaml_open_in(void **path) {
   return rukaml_open_impl(path, "r");
 }
 
-void *rukaml_open_out(DECLARE_FAKE_ARGS, void **path) {
+void *rukaml_open_out(void **path) {
   return rukaml_open_impl(path, "w");
 }
 
-void rukaml_close_channel(DECLARE_FAKE_ARGS, void *channel) {
+void rukaml_close_channel(void *channel) {
   if (channel == NULL) {
     mk_err_warning("unexpected null");
   } else {
@@ -796,13 +787,11 @@ void rukaml_close_channel(DECLARE_FAKE_ARGS, void *channel) {
   }
 }
 
-int64_t rukaml_input_char(int r0, int r1, int r2, int r3, int r4, int r5,
-                          void *channel) {
+int64_t rukaml_input_char(void *channel) {
   return fgetc((FILE *)channel);
 }
 
-int64_t rukaml_end_of_input(int r0, int r1, int r2, int r3, int r4, int r5,
-                            void *channel) {
+int64_t rukaml_end_of_input(void *channel) {
   int ch = fgetc((FILE *)channel);
 
   if (ch == EOF) {
@@ -836,6 +825,7 @@ void rukaml_fwrite_string(FILE *dest, value str) {
   }
 }
 
+static size_t extra_args_start = 0; 
 void rukaml_fprintf_impl(FILE *dest, value fmt, va_list args) {
   if (dest == NULL) {
     mk_err_fatal("unexpected null ptr");
@@ -850,7 +840,9 @@ void rukaml_fprintf_impl(FILE *dest, value fmt, va_list args) {
   }
 
   uint64_t fmt_len = rukaml_string_len_imm(fmt);
-
+  assert(extra_args_start == 1 || extra_args_start == 2); // 1 is sprintf, 2 is fprintf
+  INIT_EXTRA_ARGS(extra_args_start);
+  
   for (size_t pos = 0; pos < fmt_len; ++pos) {
     char ch = rukaml_string_nth_imm(fmt, pos);
 
@@ -869,28 +861,28 @@ void rukaml_fprintf_impl(FILE *dest, value fmt, va_list args) {
 
     switch (ch) {
     case 'a': {
-      void *pp_item_closure = va_arg(args, void *);
-      void *item = va_arg(args, void *);
-      rukaml_applyN(pp_item_closure, 2, dest, item);
+      VA_ARG(pp_item_closure, args, void *);
+      VA_ARG(item, args, void *);
+      rukaml_apply2(pp_item_closure, (value)dest, item);
       break;
     }
     case 'b': {
-      value v = va_arg(args, value);
+      VA_ARG(v, args, value);
       fprintf(dest, "%s", Int_val(v) ? "true" : "false");
       break;
     }
     case 'c': {
-      value v = va_arg(args, value);
+      VA_ARG(v, args, value);
       fprintf(dest, "%c", (char)Int_val(v));
       break;
     }
     case 'd': {
-      value v = va_arg(args, value);
+      VA_ARG(v, args, value);
       fprintf(dest, "%" PRIdVAL, Int_val(v));
       break;
     }
     case 's': {
-      value str = va_arg(args, value);
+      VA_ARG(str, args, value);
       rukaml_fwrite_string(dest, str);
       break;
     }
@@ -908,8 +900,7 @@ void rukaml_fprintf_impl(FILE *dest, value fmt, va_list args) {
   }
 }
 
-void *rukaml_fprintf_wrap(int a0, int a1, int a2, int a3, int a4, int a5,
-                          void *out_channel, void **fmt, ...) {
+void *rukaml_fprintf_wrap(void *out_channel, void **fmt, ...) {
   if (out_channel == NULL) {
     mk_err_fatal("unexpected null ptr");
   }
@@ -924,6 +915,7 @@ void *rukaml_fprintf_wrap(int a0, int a1, int a2, int a3, int a4, int a5,
 
   va_list args;
   va_start(args, fmt);
+  extra_args_start = 2;
   rukaml_fprintf_impl((FILE *)out_channel, fmt, args);
   va_end(args);
   return NULL;
@@ -982,8 +974,7 @@ uint64_t eval_fmt_arity(void **fmt) {
   return arity_acc;
 }
 
-void *rukaml_alloc_fprintf_closure(int a0, int a1, int a2, int a3, int a4,
-                                   int a5, void *out_channel, void **fmt) {
+void *rukaml_alloc_fprintf_closure(void *out_channel, void **fmt) {
   if (out_channel == NULL) {
     mk_err_fatal("unexpected null");
   }
@@ -999,21 +990,24 @@ void *rukaml_alloc_fprintf_closure(int a0, int a1, int a2, int a3, int a4,
   uint64_t arity = eval_fmt_arity(fmt);
 
   if (arity == 0) {
-    return rukaml_fprintf_wrap(0, 0, 0, 0, 0, 0, out_channel, fmt);
+    return rukaml_fprintf_wrap(out_channel, fmt);
   }
 
   void *closure = rukaml_alloc_closure(rukaml_fprintf_wrap, 2 + arity);
 
-  return rukaml_applyN(closure, 2, out_channel, fmt);
+  return rukaml_apply2(closure, out_channel, (value)fmt);
 }
 
-void *rukaml_alloc_printf_closure(int a0, int a1, int a2, int a3, int a4,
-                                  int a5, void **fmt) {
-  return rukaml_alloc_fprintf_closure(0, 0, 0, 0, 0, 0, stdout, fmt);
+void *rukaml_alloc_printf_closure(void **fmt) {
+  return rukaml_alloc_fprintf_closure(stdout, fmt);
 }
 
-void *rukaml_sprintf_wrap(int a0, int a1, int a2, int a3, int a4, int a5,
-                          void **fmt, ...) {
+value rukaml_alloc_extra_args(uint64_t args){
+  assert(0 < args && args < 65536);
+  return rukaml_alloc_block(args, Extra_args_tag);
+}
+
+void *rukaml_sprintf_wrap(void **fmt, ...) {
   if (fmt == NULL) {
     mk_err_fatal("unexpected null ptr");
   }
@@ -1030,6 +1024,7 @@ void *rukaml_sprintf_wrap(int a0, int a1, int a2, int a3, int a4, int a5,
 
   va_list args;
   va_start(args, fmt);
+  extra_args_start = 1;
   rukaml_fprintf_impl(tmp, fmt, args);
   va_end(args);
 
@@ -1054,8 +1049,7 @@ void *rukaml_sprintf_wrap(int a0, int a1, int a2, int a3, int a4, int a5,
   return obj;
 }
 
-void *rukaml_alloc_sprintf_closure(int a0, int a1, int a2, int a3, int a4,
-                                   int a5, void **fmt) {
+void *rukaml_alloc_sprintf_closure(void **fmt) {
   if (fmt == NULL) {
     mk_err_fatal("unexpected null");
   }
@@ -1067,12 +1061,12 @@ void *rukaml_alloc_sprintf_closure(int a0, int a1, int a2, int a3, int a4,
   uint64_t arity = eval_fmt_arity(fmt);
 
   if (arity == 0) {
-    return rukaml_sprintf_wrap(0, 0, 0, 0, 0, 0, fmt);
+    return rukaml_sprintf_wrap(fmt);
   }
 
   void *closure = rukaml_alloc_closure(rukaml_sprintf_wrap, 1 + arity);
 
-  return rukaml_applyN(closure, 1, fmt);
+  return rukaml_apply1(closure, (value)fmt);
 }
 
 uint64_t rukaml_equal_struct(void **left, void **right) {

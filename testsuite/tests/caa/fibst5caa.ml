@@ -6,7 +6,7 @@ test
   (run
     (stdout
       "rukaml_print_int 8"
-      "Total closure allocations: 25"))
+      "Total closure allocations: 38"))
 *)
 
 let main = 0

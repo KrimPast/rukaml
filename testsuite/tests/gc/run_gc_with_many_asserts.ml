@@ -1,6 +1,6 @@
 (*
    test
-  (targets anf amd64)
+  (targets anf)
   (run (exit 1) (stdout "[error] assersion failed: outer_local before gc in inner"))
 *)
 

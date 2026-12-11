@@ -71,6 +71,7 @@ type instr =
 
 let amount_args_in_regs = 5 (* First 5 args in registers and other on heap *)
 let amount_args_to_save = amount_args_in_regs + 1
+let is_arg_in_reg index = index < amount_args_to_save
 
 (** Arguments passing registers *)
 (*
@@ -112,7 +113,7 @@ let r14 = RU "r14"
 let regs_to_save = [ rdi; rsi; rdx; rcx; r8 ]
 
 let get_regs_to_save argc =
-  List.take argc regs_to_save @ if argc > amount_args_in_regs then [ r14 ] else []
+  List.take argc regs_to_save @ if argc > amount_args_in_regs then [ r9 ] else []
 ;;
 
 (* let code : (instr * string) Queue.t = Queue.create () *)

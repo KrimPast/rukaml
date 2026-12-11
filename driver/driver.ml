@@ -302,6 +302,7 @@ let print_targets () =
 
 (* TODO: fix backends so this is not needed *)
 let hack = function
+  | "amd64" -> Compile_lib.ANF.disable_cmp_into_if_inline ()
   | "llvm" | "jit" -> Compile_lib.ANF.disable_arity_inline ()
   | _ -> ()
 ;;

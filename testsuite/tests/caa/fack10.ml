@@ -5,7 +5,7 @@ test
   (run
     (stdout
       "rukaml_print_int 2"
-      "Total closure allocations: 41"))
+      "Total closure allocations: 69"))
 *)
 
 let rec fack n =
