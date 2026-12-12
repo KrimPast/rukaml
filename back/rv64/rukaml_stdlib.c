@@ -576,7 +576,7 @@ value rukaml_field(size_t n, value r) {
 }
 
 #pragma GCC push_options
-#pragma GCC optimize ("O2")
+#pragma GCC optimize ("O2") // For tail calls from apply1..applyN
 
 value rukaml_applyN(value f, rukaml_int_t argc, 
   value arg1, value arg2, value arg3,

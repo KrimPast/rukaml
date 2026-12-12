@@ -533,6 +533,10 @@ void *rukaml_alloc_closure(void *func, int32_t argsc) {
   assert(Clo_received(ans) == Val_int(0));
   return ans;
 }
+
+#pragma GCC push_options 
+#pragma GCC optimize ("O2") // For tail calls from apply1..applyN
+
 void* rukaml_applyN(value f, int64_t argc, value arg1, value arg2, value arg3, value *in_extra_args) {
   // TODO: return support of this check
   // if (!IS_ON_HEAP(f)) {
@@ -635,6 +639,8 @@ void* rukaml_apply2(value f, value arg1, value arg2) {
 void* rukaml_apply3(value f, value arg1, value arg2, value arg3) {
   return rukaml_applyN(f, 3, arg1, arg2, arg3, NULL);
 }
+
+#pragma GCC pop_options
 
 uint64_t rukaml_string_len_imm(value str) {
   if (str == NULL) {
