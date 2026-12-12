@@ -431,6 +431,23 @@ let is_tailcall = function
   | _ -> false
 ;;
 
+let deallocate_frame_for_tailcall ppf busy_by_locals =
+  let maybe_load_callee_saved_args () =
+    if Hashtbl.length Addr_of_local.args > amount_args_in_regs
+    then printfn ppf "  mov r14, [rbp-%d]" (8 * amount_args_to_save)
+  in
+  let stack_for_my_args =
+    min amount_args_to_save (round_up_to_2 (Hashtbl.length Addr_of_local.args))
+  in
+  printfn
+    ppf
+    "  add rsp, 8*%d ; %s"
+    busy_by_locals
+    "Deallocate function frame for tail call";
+  maybe_load_callee_saved_args ();
+  printfn ppf "  add rsp, 8*%d ; Remove saved on stack args" stack_for_my_args
+;;
+
 let emit_alloc_closure ppf ~fname ~argc =
   printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn fname;
   printfn ppf "  mov rsi, %d" argc;
@@ -605,10 +622,6 @@ let rec generate_body ppf body =
     ListLabels.iteri args ~f:on_arg;
     List.iter move_arg !args_temp_storage;
     printfn ppf "  add rsp, 8*%d ; End of computing fun args" count
-  in
-  let maybe_load_callee_saved_args () =
-    if Hashtbl.length Addr_of_local.args > amount_args_in_regs
-    then printfn ppf "  mov r14, %d[rsp]" (8 * amount_args_in_regs)
   in
   let rec helper dest = function
     | Compile_lib.ANF.EComplex c -> helper_c dest c
@@ -971,38 +984,11 @@ let rec generate_body ppf body =
       helper_a (DReg "rsi") arg;
       printfn ppf "  mov rax, 0  ; no float arguments";
       printfn ppf "  mov rdi, %a" Addr_of_local.pp_local_exn f;
-      if false && Opts.is_permitted TailCall && is_tailcall dest
-      then
-        ( (* let tailed_version = Printf.sprintf "rukaml_applyN_tailed_%d" (gensym ()) in
-        printfn ppf "  mov rdi, %a" Addr_of_local.pp_local_exn f;
-        printfn
-          ppf
-          "  mov rsi, %d"
-          (Opts.TailCall.get_stack_space (Addr_of_local.get_current ()));
-        printfn ppf "  call rukaml_applyN_is_tailable";
-        printfn ppf "  cmp rax, 1";
-        printfn ppf "  je %s" tailed_version;
-        printfn ppf "  mov rdi, %a" Addr_of_local.pp_local_exn f;
-        printfn ppf "  mov rsi, 1";
-        printfn ppf "  mov rdx, %a" Addr_of_local.pp_local_exn arg1;
-        printfn
-          ppf
-          "  add rsp, 8*%d ; deallocate local variables"
-          (Addr_of_local.get_locals_count ());
+      if Opts.is_permitted TailCall && is_tailcall dest
+      then (
+        deallocate_frame_for_tailcall ppf locals_stack;
         printfn ppf "  pop rbp";
-        printfn ppf "  jmp rukaml_applyN ; making tail call";
-        printfn ppf "%s:" tailed_version;
-        printfn ppf "  mov rdi, %a" Addr_of_local.pp_local_exn f;
-        printfn ppf "  mov rsi, %a" Addr_of_local.pp_local_exn arg1;
-        printfn ppf "  lea rdx, [rbp + 16]";
-        printfn ppf "  call rukaml_applyN_tail_prepare_args";
-        printfn
-          ppf
-          "  add rsp, 8*%d ; deallocate local variables"
-          (Addr_of_local.get_locals_count ()
-        );
-        printfn ppf "  pop rbp";
-        printfn ppf "  jmp rax" *) )
+        printfn ppf "  jmp rukaml_apply1")
       else (
         printfn ppf "  call rukaml_apply1";
         printfn ppf "  mov %a, rax" pp_dest dest)
@@ -1052,14 +1038,7 @@ let rec generate_body ppf body =
         if Opts.is_permitted TailCall && is_tailcall dest
         then (
           compute_args_for_call ~f (arg1 :: args);
-          let stack_for_my_args = round_up_to_2 (Hashtbl.length Addr_of_local.args) in
-          printfn
-            ppf
-            "  add rsp, 8*%d ; %s"
-            locals_stack
-            "Deallocate function frame for tail call";
-          maybe_load_callee_saved_args ();
-          printfn ppf "  add rsp, 8*%d ; Remove saved on stack args" stack_for_my_args;
+          deallocate_frame_for_tailcall ppf locals_stack;
           printfn ppf "  pop rbp";
           printfn ppf "  jmp %a ; making tail call" Toplevel.pp_label_exn f)
         else (
@@ -1523,7 +1502,7 @@ let emit_global_function ppf name body =
       printfn ppf "  pop rsi           ; pass argv to main";
       printfn ppf "  pop rdi           ; pass argc to main" (* <<< *));
     generate_body ppf body;
-    if List.mem r9 to_save then printfn ppf "  mov r14, %d[rsp]" (8 * amount_args_in_regs);
+    if List.mem r9 to_save then printfn ppf "  mov r14, [rbp-%d]" (8 * amount_args_to_save);
     printfn ppf "  add rsp, %d" (8 * to_save_with_pad);
     Addr_of_local.remove_args names;
     print_epilogue ppf (Format.asprintf "%a" Toplevel.pp_label_exn name))
