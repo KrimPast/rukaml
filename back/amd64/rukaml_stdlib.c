@@ -534,15 +534,16 @@ void *rukaml_alloc_closure(void *func, int32_t argsc) {
   return ans;
 }
 void* rukaml_applyN(value f, int64_t argc, value arg1, value arg2, value arg3, value *in_extra_args) {
+  // TODO: return support of this check
   // if (!IS_ON_HEAP(f)) {
   //   printf("%s, 0x%" PRIxVAL "\n", __func__,  (uintptr_t)f);
   //   printf("main bank:     0x%" PRIxPTR "...0x%" PRIxPTR "\n", GC.main_bank,
   //          GC.main_bank_fin);
   //   mk_err_fatal("closure is not on heap");
-  //   assert(IS_ON_HEAP(f));
+    // assert(IS_ON_HEAP(f));
   // }
 
-  // assert(TAG(f) == Closure_tag);
+  assert(TAG(f) == Closure_tag);
 #if (RUKAML_DEBUG == 1)
   rukaml_trace_val(f, 2);
   log("%s argc = %" PRIx32 ", clo_val = 0x%" PRIxVAL "\n\n", __func__, argc,  (uintptr_t)f);
