@@ -97,6 +97,7 @@ let wordsize () = 8
 let make_offset reg offset = ROffset (reg, offset * wordsize ())
 let make_rbp_offset = make_offset rbp
 let make_rsp_offset = make_offset rsp
+let round_up_to_2 num = num + (num mod 2)
 
 type dest =
   (* rukaml_discard is reserved word in .bss where result of vb with '_' pattern is discarded *)
@@ -436,7 +437,7 @@ let emit_alloc_closure ppf ~fname ~argc =
   printfn ppf "  call rukaml_alloc_closure"
 ;;
 
-let allocate_locals ppf input_anf : now:unit -> unit =
+let allocate_locals ppf input_anf : (now:unit -> unit) * int =
   let names = ref [] in
   let rec helper = function
     | ANF.EComplex c -> helper_c c
@@ -456,6 +457,7 @@ let allocate_locals ppf input_anf : now:unit -> unit =
   in
   helper input_anf;
   let count = List.length !names in
+  let is_has_padding = ref false in
   (* assert (count = Addr_of_local.get_locals_count ()); *)
   (* If assertion fails it's like a number of locals with the same names *)
   let args_repr = Ident.concat_str !names in
@@ -464,6 +466,7 @@ let allocate_locals ppf input_anf : now:unit -> unit =
   let deallocate_padding =
     if count mod 2 = 1
     then (
+      is_has_padding := true;
       let pad_name = Ident.of_string @@ Printf.sprintf "__pad%d" (gensym ()) in
       printfn ppf "  sub rsp, 8 ; allocate padding for locals";
       Addr_of_local.extend pad_name;
@@ -472,17 +475,21 @@ let allocate_locals ppf input_anf : now:unit -> unit =
         printfn ppf "  add rsp, 8 ; deallocate padding for locals")
     else fun () -> ()
   in
-  if count > 0
-  then (
-    fun ~now ->
-      let () = now in
-      deallocate_padding ();
-      printfn ppf "  add rsp, 8*%d ; deallocate local variables %s" count args_repr;
-      !names |> List.iter Addr_of_local.remove_local)
-  else
-    fun ~now ->
-      let () = now in
-      ()
+  let deallocate =
+    if count > 0
+    then (
+      fun ~now ->
+        let () = now in
+        deallocate_padding ();
+        printfn ppf "  add rsp, 8*%d ; deallocate local variables %s" count args_repr;
+        !names |> List.iter Addr_of_local.remove_local)
+    else
+      fun ~now ->
+        let () = now in
+        ()
+  in
+  let real_count = count + if !is_has_padding then 1 else 0 in
+  deallocate, real_count
 ;;
 
 let list_iter_revindex ~f xs =
@@ -494,6 +501,7 @@ let rec generate_body ppf body =
   let is_toplevel = Toplevel.is_toplevel in
   let open Frontend.Parsetree in
   let open Compile_lib in
+  let dealloc_locals, locals_stack = allocate_locals ppf body in
   let compute_args_for_call ?f ?(put_from = 0) args =
     (* log "XXX %s: [ %a ]" __FUNCTION__
        (Format.pp_print_list
@@ -597,6 +605,10 @@ let rec generate_body ppf body =
     ListLabels.iteri args ~f:on_arg;
     List.iter move_arg !args_temp_storage;
     printfn ppf "  add rsp, 8*%d ; End of computing fun args" count
+  in
+  let maybe_load_callee_saved_args () =
+    if Hashtbl.length Addr_of_local.args > amount_args_in_regs
+    then printfn ppf "  mov r14, %d[rsp]" (8 * amount_args_in_regs)
   in
   let rec helper dest = function
     | Compile_lib.ANF.EComplex c -> helper_c dest c
@@ -1037,20 +1049,19 @@ let rec generate_body ppf body =
       (* printfn ppf "@[; calling @[%a@]@]" ANF.pp_c cexpr; *)
       if expected_arity = formal_arity
       then
-        if false && Opts.is_permitted TailCall && is_tailcall dest
-        then
-          ( (* let to_remove = compute_args_for_call (arg1 :: args) in
-          for offset = formal_arity - 1 downto 0 do
-            printfn ppf "  mov r10, [rsp+8*%d]" offset;
-            printfn ppf "  mov [rbp+8*%d], r10" (offset + 2)
-          done;
-          printfn ppf "  add rsp, 8*%d ; dealloc args" to_remove;
+        if Opts.is_permitted TailCall && is_tailcall dest
+        then (
+          compute_args_for_call ~f (arg1 :: args);
+          let stack_for_my_args = round_up_to_2 (Hashtbl.length Addr_of_local.args) in
           printfn
             ppf
-            "  add rsp, 8*%d ; deallocate local variables"
-            (Addr_of_local.get_locals_count ());
+            "  add rsp, 8*%d ; %s"
+            locals_stack
+            "Deallocate function frame for tail call";
+          maybe_load_callee_saved_args ();
+          printfn ppf "  add rsp, 8*%d ; Remove saved on stack args" stack_for_my_args;
           printfn ppf "  pop rbp";
-          printfn ppf "  jmp %a ; making tail call" Toplevel.pp_label_exn f) *) )
+          printfn ppf "  jmp %a ; making tail call" Toplevel.pp_label_exn f)
         else (
           compute_args_for_call ~f (arg1 :: args);
           printfn ppf "  call %a" Toplevel.pp_label_exn f;
@@ -1280,7 +1291,6 @@ let rec generate_body ppf body =
       printfn ppf "  call rukaml_applyN";
       printfn ppf "  mov %a, rax" pp_dest dest
   in
-  let dealloc_locals = allocate_locals ppf body in
   helper (DReg "rax") body;
   dealloc_locals ~now:()
 ;;
@@ -1491,9 +1501,8 @@ let emit_global_function ppf name body =
       let f () d () x = d + x
     *)
     let to_save = get_regs_to_save (List.length names) in
-    let to_save_len = List.length to_save in
-    let to_save_len_with_pad = to_save_len + (to_save_len mod 2) in
-    printfn ppf "  sub rsp, %d" (8 * to_save_len_with_pad);
+    let to_save_with_pad = round_up_to_2 (List.length to_save) in
+    printfn ppf "  sub rsp, %d" (8 * to_save_with_pad);
     ListLabels.iteri to_save ~f:(fun i reg ->
       if reg <> r9
       then printfn ppf "  mov %a, %a" pp_reg (Addr_of_local.use_arg_by_index i) pp_reg reg);
@@ -1515,7 +1524,7 @@ let emit_global_function ppf name body =
       printfn ppf "  pop rdi           ; pass argc to main" (* <<< *));
     generate_body ppf body;
     if List.mem r9 to_save then printfn ppf "  mov r14, %d[rsp]" (8 * amount_args_in_regs);
-    printfn ppf "  add rsp, %d" (8 * to_save_len_with_pad);
+    printfn ppf "  add rsp, %d" (8 * to_save_with_pad);
     Addr_of_local.remove_args names;
     print_epilogue ppf (Format.asprintf "%a" Toplevel.pp_label_exn name))
   else assert false

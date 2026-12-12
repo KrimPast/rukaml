@@ -1047,9 +1047,7 @@ let generate_body is_toplevel body =
            printfn ppf "\t; calling %S" f; *)
       if expected_arity = formal_arity
       then
-        if
-          (* emit_comment "Full application of arity = %d" expected_arity; *)
-          Opts.is_permitted TailCall && is_tailcall dest
+        if Opts.is_permitted TailCall && is_tailcall dest
         then (
           compute_args_for_call ~f (arg1 :: args);
           emit_comment "Init tail call with %d args" formal_arity;
